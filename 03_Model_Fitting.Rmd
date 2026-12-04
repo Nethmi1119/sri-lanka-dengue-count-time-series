@@ -1,0 +1,2746 @@
+---
+title: "Count Time Series Model Fitting and Comparison"
+output:
+  word_document: default
+  html_document: default
+---
+Step 01 – Import and verify datasets
+
+
+1.3 Import the datasets
+Objective: Import the previously prepared training and testing datasets for the three selected reporting areas.
+
+
+```{r}
+# Import training and testing datasets
+train_data <- read.csv("Selected_Training_Data.csv")
+test_data <- read.csv("Selected_Testing_Data.csv")
+
+# Convert date column to Date format
+train_data$date <- as.Date(train_data$date)
+test_data$date <- as.Date(test_data$date)
+
+# Arrange observations in chronological order
+train_data <- train_data[order(train_data$district,
+                               train_data$date), ]
+
+test_data <- test_data[order(test_data$district,
+                             test_data$date), ]
+
+# View the first six training observations
+head(train_data)
+```
+
+1.4 Verify dataset structure
+
+```{r}
+# Check dataset structure
+str(train_data)
+str(test_data)
+
+# Check dataset dimensions
+dim(train_data)
+dim(test_data)
+```
+
+
+1.5 Verify selected reporting areas
+
+```{r}
+# Check observations per reporting area
+table(train_data$district)
+table(test_data$district)
+```
+1.6 Verify training and testing periods
+```{r}
+# Check training period
+range(train_data$date)
+
+# Check testing period
+range(test_data$date)
+```
+1.7 Check missing values
+```{r}
+# Check missing values
+colSums(is.na(train_data))
+colSums(is.na(test_data))
+```
+
+
+```{r}
+head(train_data)
+
+str(train_data)
+str(test_data)
+
+dim(train_data)
+dim(test_data)
+
+table(train_data$district)
+table(test_data$district)
+
+range(train_data$date)
+range(test_data$date)
+
+colSums(is.na(train_data))
+colSums(is.na(test_data))
+```
+
+
+
+
+Step 02 – Baseline Forecasting
+
+
+2.1 Why do we need baseline forecasting?
+ Baseline forecasting methods provide simple benchmarks against which more advanced count time series models can be evaluated.
+
+```{r}
+# Create development data (2010-2017)
+development_data <- subset(train_data, year <= 2017)
+
+# Create validation data (2018)
+validation_data <- subset(train_data, year == 2018)
+
+# Check observations per area
+table(development_data$district)
+table(validation_data$district)
+```
+
+2.3 Generate baseline forecasts
+
+```{r}
+# Selected reporting areas
+areas <- c("Colombo", "Trincomalee", "Mullaitivu")
+
+# Create an empty data frame for forecasts
+baseline_forecasts <- data.frame()
+
+# Generate baseline forecasts for each area
+for (area in areas) {
+
+  # Extract development and validation data
+  y <- subset(development_data, district == area)$cases
+  valid <- subset(validation_data, district == area)
+
+  # Forecast horizon
+  h <- nrow(valid)
+
+  # Naive forecast
+  naive_pred <- rep(tail(y, 1), h)
+
+  # Seasonal Naive forecast
+  seasonal_naive_pred <- rep(tail(y, 12),
+                             length.out = h)
+
+  # Store actual values and forecasts
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    Naive = naive_pred,
+    Seasonal_Naive = seasonal_naive_pred
+  )
+
+  baseline_forecasts <- rbind(baseline_forecasts,
+                              results)
+}
+
+# Display forecast results
+print(baseline_forecasts)
+```
+
+
+
+2.4 Evaluate baseline forecasting accuracy
+
+```{r}
+# Create a function to calculate forecast accuracy
+accuracy <- function(actual, predicted) {
+
+  c(
+    MAE = mean(abs(actual - predicted)),
+    RMSE = sqrt(mean((actual - predicted)^2))
+  )
+}
+
+# Create an empty results table
+baseline_accuracy <- data.frame()
+
+# Calculate accuracy for each area
+for (area in areas) {
+
+  d <- subset(baseline_forecasts, district == area)
+
+  # Naive accuracy
+  naive <- accuracy(d$Actual, d$Naive)
+
+  # Seasonal Naive accuracy
+  seasonal <- accuracy(d$Actual, d$Seasonal_Naive)
+
+  # Store accuracy results
+  results <- data.frame(
+    district = area,
+    Model = c("Naive", "Seasonal Naive"),
+    MAE = c(naive["MAE"], seasonal["MAE"]),
+    RMSE = c(naive["RMSE"], seasonal["RMSE"])
+  )
+
+  baseline_accuracy <- rbind(baseline_accuracy,
+                             results)
+}
+
+# Display accuracy results
+print(baseline_accuracy, row.names = FALSE)
+```
+
+
+2.5 Plot actual values and baseline forecasts
+
+
+```{r}
+# Arrange three plots vertically
+par(mfrow = c(3, 1), mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  d <- subset(baseline_forecasts, district == area)
+
+  # Plot actual dengue cases
+  plot(d$date, d$Actual,
+       type = "l",
+       col = "black",
+       lwd = 2,
+       ylim = range(d$Actual, d$Naive,
+                    d$Seasonal_Naive),
+       main = paste("Baseline Forecasts -", area),
+       xlab = "Month",
+       ylab = "Dengue Cases")
+
+  # Add Naive forecasts
+  lines(d$date, d$Naive,
+        col = "blue", lty = 2, lwd = 2)
+
+  # Add Seasonal Naive forecasts
+  lines(d$date, d$Seasonal_Naive,
+        col = "red", lty = 2, lwd = 2)
+
+  # Add legend
+  legend("topright",
+         legend = c("Actual", "Naive", "Seasonal Naive"),
+         col = c("black", "blue", "red"),
+         lty = c(1, 2, 2),
+         cex = 0.7,
+         bty = "n")
+}
+
+# Reset plot layout
+par(mfrow = c(1, 1))
+```
+
+
+
+```{r}
+table(development_data$district)
+
+table(validation_data$district)
+
+print(baseline_forecasts)
+
+print(baseline_accuracy)
+```
+
+
+
+
+
+Step 03 – Poisson INGARCH(1,1) Model
+
+install.packages("tscount")
+
+```{r}
+# Load the count time series package
+library(tscount)
+```
+
+
+3.4 Fit Poisson INGARCH(1,1) models
+```{r}
+# Create a list to store fitted models
+poisson_models <- list()
+
+# Fit Poisson INGARCH(1,1) for each area
+for (area in areas) {
+
+  # Extract development data
+  y <- subset(development_data,
+              district == area)$cases
+
+  # Fit Poisson INGARCH(1,1)
+  poisson_models[[area]] <- tsglm(
+    ts(y, start = c(2010, 1), frequency = 12),
+    model = list(
+      past_obs = 1,
+      past_mean = 1
+    ),
+    link = "identity",
+    distr = "poisson"
+  )
+}
+```
+
+
+3.5 Display model summaries
+```{r}
+# Display fitted model summaries
+for (area in areas) {
+
+  cat("\nPoisson INGARCH(1,1) -", area, "\n")
+
+  print(summary(poisson_models[[area]]))
+}
+```
+Check estimated coefficients
+
+```{r}
+# Extract estimated model coefficients
+for (area in areas) {
+
+  cat("\nCoefficients -", area, "\n")
+
+  print(coef(poisson_models[[area]]))
+}
+```
+
+3.7 Check model stability
+```{r}
+# Check the stationarity condition
+for (area in areas) {
+
+  parameters <- coef(poisson_models[[area]])
+
+  persistence <- sum(
+    parameters[c("beta_1", "alpha_1")]
+  )
+
+  cat("\nArea:", area,
+      "\nAlpha + Beta:", persistence,
+      "\nStationary:", persistence < 1,
+      "\n")
+}
+```
+
+
+3.8 Generate validation forecasts
+```{r}
+# Create a table for Poisson forecasts
+poisson_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract validation observations
+  valid <- subset(validation_data,
+                  district == area)
+
+  # Generate fixed-origin forecasts
+  pred <- predict(
+    poisson_models[[area]],
+    n.ahead = nrow(valid)
+  )$pred
+
+  # Store actual values and forecasts
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    Poisson_INGARCH = as.numeric(pred)
+  )
+
+  poisson_forecasts <- rbind(
+    poisson_forecasts, results
+  )
+}
+
+# Display forecasts
+print(poisson_forecasts)
+```
+
+
+Calculate forecasting accuracy
+```{r}
+# Create an accuracy results table
+poisson_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(poisson_forecasts,
+              district == area)
+
+  # Calculate MAE and RMSE
+  errors <- accuracy(
+    d$Actual,
+    d$Poisson_INGARCH
+  )
+
+  # Store accuracy results
+  results <- data.frame(
+    district = area,
+    Model = "Poisson INGARCH(1,1)",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  poisson_accuracy <- rbind(
+    poisson_accuracy, results
+  )
+}
+
+print(poisson_accuracy, row.names = FALSE)
+```
+
+
+Compare with baseline models
+
+```{r}
+# Combine baseline and Poisson model accuracy
+comparison_step3 <- rbind(
+  baseline_accuracy,
+  poisson_accuracy
+)
+
+# Arrange results by area and RMSE
+comparison_step3 <- comparison_step3[
+  order(comparison_step3$district,
+        comparison_step3$RMSE), ]
+
+print(comparison_step3, row.names = FALSE)
+```
+
+
+
+
+
+Step 04 – Negative Binomial INGARCH(1,1)
+
+4.3 Fit Negative Binomial INGARCH(1,1) models
+
+```{r}
+# Create a list to store fitted models
+nb_models <- list()
+
+# Fit Negative Binomial INGARCH(1,1)
+for (area in areas) {
+
+  # Extract development data
+  y <- subset(development_data,
+              district == area)$cases
+
+  # Fit the model
+  nb_models[[area]] <- tsglm(
+    ts(y, start = c(2010, 1), frequency = 12),
+    model = list(
+      past_obs = 1,
+      past_mean = 1
+    ),
+    link = "identity",
+    distr = "nbinom"
+  )
+}
+```
+
+
+
+4.4 Display model summaries
+```{r}
+# Display fitted model summaries
+for (area in areas) {
+
+  cat("\nNegative Binomial INGARCH(1,1) -",
+      area, "\n")
+
+  print(summary(nb_models[[area]]))
+}
+```
+
+4.5 Check estimated coefficients
+```{r}
+# Extract estimated model coefficients
+for (area in areas) {
+
+  cat("\nCoefficients -", area, "\n")
+
+  print(coef(nb_models[[area]]))
+}
+```
+
+
+4.6 Check model stability
+
+```{r}
+# Check the stationarity condition
+for (area in areas) {
+
+  parameters <- coef(nb_models[[area]])
+
+  persistence <- sum(
+    parameters[c("beta_1", "alpha_1")]
+  )
+
+  cat("\nArea:", area,
+      "\nAlpha + Beta:", persistence,
+      "\nStationary:", persistence < 1,
+      "\n")
+}
+```
+
+
+4.7 Generate validation forecasts
+
+```{r}
+# Create a table for NB forecasts
+nb_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract validation observations
+  valid <- subset(validation_data,
+                  district == area)
+
+  # Generate fixed-origin forecasts
+  pred <- predict(
+    nb_models[[area]],
+    n.ahead = nrow(valid)
+  )$pred
+
+  # Store actual values and forecasts
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    NB_INGARCH = as.numeric(pred)
+  )
+
+  nb_forecasts <- rbind(
+    nb_forecasts, results
+  )
+}
+
+print(nb_forecasts)
+```
+
+4.8 Calculate forecasting accuracy
+
+```{r}
+# Create an accuracy results table
+nb_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(nb_forecasts,
+              district == area)
+
+  # Calculate MAE and RMSE
+  errors <- accuracy(
+    d$Actual,
+    d$NB_INGARCH
+  )
+
+  # Store accuracy results
+  results <- data.frame(
+    district = area,
+    Model = "NB INGARCH(1,1)",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  nb_accuracy <- rbind(
+    nb_accuracy, results
+  )
+}
+
+print(nb_accuracy, row.names = FALSE)
+```
+
+
+4.9 Compare all four models
+```{r}
+# Combine all accuracy results
+comparison_step4 <- rbind(
+  baseline_accuracy,
+  poisson_accuracy,
+  nb_accuracy
+)
+
+# Arrange results by area and RMSE
+comparison_step4 <- comparison_step4[
+  order(comparison_step4$district,
+        comparison_step4$RMSE), ]
+
+print(comparison_step4, row.names = FALSE)
+```
+
+
+4.10 Plot Poisson and Negative Binomial forecasts
+```{r}
+# Arrange three plots vertically
+par(mfrow = c(3, 1), mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  p <- subset(poisson_forecasts,
+              district == area)
+
+  n <- subset(nb_forecasts,
+              district == area)
+
+  # Plot actual values
+  plot(
+    p$date, p$Actual,
+    type = "l",
+    col = "black",
+    lwd = 2,
+    ylim = range(p$Actual,
+                 p$Poisson_INGARCH,
+                 n$NB_INGARCH),
+    main = paste("INGARCH Forecasts -", area),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  # Add Poisson forecasts
+  lines(p$date, p$Poisson_INGARCH,
+        col = "blue", lty = 2, lwd = 2)
+
+  # Add Negative Binomial forecasts
+  lines(n$date, n$NB_INGARCH,
+        col = "red", lty = 3, lwd = 2)
+
+  # Add legend
+  legend(
+    "topright",
+    legend = c("Actual", "Poisson", "Negative Binomial"),
+    col = c("black", "blue", "red"),
+    lty = c(1, 2, 3),
+    cex = 0.7,
+    bty = "n"
+  )
+}
+
+# Reset plot layout
+par(mfrow = c(1, 1))
+```
+
+
+
+
+
+
+Step 05 – Seasonal Poisson INGARCH Model
+5.3 Fit Seasonal Poisson INGARCH models
+
+```{r}
+# Create a list to store seasonal models
+seasonal_poisson_models <- list()
+
+# Fit seasonal Poisson INGARCH models
+for (area in areas) {
+
+  # Extract development data
+  y <- subset(development_data,
+              district == area)$cases
+
+  # Fit the seasonal model
+  seasonal_poisson_models[[area]] <- tsglm(
+    ts(y, start = c(2010, 1), frequency = 12),
+    model = list(
+      past_obs = c(1, 12),
+      past_mean = 1
+    ),
+    link = "identity",
+    distr = "poisson"
+  )
+}
+```
+
+
+
+5.4 Display model summaries
+
+```{r}
+for (area in areas) {
+
+  cat("\nSeasonal Poisson INGARCH -",
+      area, "\n")
+
+  print(summary(seasonal_poisson_models[[area]]))
+}
+```
+
+5.5 Check estimated coefficients
+
+```{r}
+for (area in areas) {
+
+  cat("\nCoefficients -", area, "\n")
+
+  print(coef(seasonal_poisson_models[[area]]))
+}
+```
+
+
+5.6 Check model stability
+```{r}
+for (area in areas) {
+
+  parameters <- coef(
+    seasonal_poisson_models[[area]]
+  )
+
+  persistence <- sum(
+    parameters[c("beta_1",
+                 "beta_12",
+                 "alpha_1")]
+  )
+
+  cat("\nArea:", area,
+      "\nPersistence:", persistence,
+      "\nMean stability:", persistence < 1,
+      "\n")
+}
+```
+
+5.7 Generate validation forecasts
+
+```{r}
+# Create a table for seasonal forecasts
+seasonal_poisson_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract validation observations
+  valid <- subset(validation_data,
+                  district == area)
+
+  # Generate fixed-origin forecasts
+  pred <- predict(
+    seasonal_poisson_models[[area]],
+    n.ahead = nrow(valid)
+  )$pred
+
+  # Store actual values and forecasts
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    Seasonal_Poisson = as.numeric(pred)
+  )
+
+  seasonal_poisson_forecasts <- rbind(
+    seasonal_poisson_forecasts,
+    results
+  )
+}
+
+print(seasonal_poisson_forecasts)
+```
+
+
+5.8 Calculate forecasting accuracy
+
+```{r}
+# Create an accuracy table
+seasonal_poisson_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(seasonal_poisson_forecasts,
+              district == area)
+
+  errors <- accuracy(
+    d$Actual,
+    d$Seasonal_Poisson
+  )
+
+  results <- data.frame(
+    district = area,
+    Model = "Seasonal Poisson INGARCH",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  seasonal_poisson_accuracy <- rbind(
+    seasonal_poisson_accuracy,
+    results
+  )
+}
+
+print(seasonal_poisson_accuracy,
+      row.names = FALSE)
+```
+
+
+5.9 Compare all five forecasting methods
+
+```{r}
+# Combine all accuracy results
+comparison_step5 <- rbind(
+  baseline_accuracy,
+  poisson_accuracy,
+  nb_accuracy,
+  seasonal_poisson_accuracy
+)
+
+# Arrange results by district and RMSE
+comparison_step5 <- comparison_step5[
+  order(comparison_step5$district,
+        comparison_step5$RMSE), ]
+
+print(comparison_step5,
+      row.names = FALSE)
+```
+
+
+
+5.10 Plot actual and predicted values
+
+```{r}
+par(mfrow = c(3, 1),
+    mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  p <- subset(poisson_forecasts,
+              district == area)
+
+  s <- subset(seasonal_poisson_forecasts,
+              district == area)
+
+  # Plot actual values
+  plot(
+    p$date, p$Actual,
+    type = "l",
+    col = "black",
+    lwd = 2,
+    ylim = range(
+      p$Actual,
+      p$Poisson_INGARCH,
+      s$Seasonal_Poisson
+    ),
+    main = paste("Seasonal Model -", area),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  # Non-seasonal forecasts
+  lines(p$date, p$Poisson_INGARCH,
+        col = "blue", lty = 2, lwd = 2)
+
+  # Seasonal forecasts
+  lines(s$date, s$Seasonal_Poisson,
+        col = "red", lty = 3, lwd = 2)
+
+  legend(
+    "topright",
+    legend = c("Actual",
+               "Non-seasonal Poisson",
+               "Seasonal Poisson"),
+    col = c("black", "blue", "red"),
+    lty = c(1, 2, 3),
+    cex = 0.7,
+    bty = "n"
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+
+
+
+
+
+Step 06: Seasonal Negative Binomial INGARCH Model
+
+6.3 Fit Seasonal Negative Binomial INGARCH models
+
+```{r}
+# Create a list to store seasonal NB models
+seasonal_nb_models <- list()
+
+# Fit seasonal NB models for each area
+for (area in areas) {
+
+  # Extract development data
+  y <- subset(development_data,
+              district == area)$cases
+
+  # Fit the seasonal NB model
+  seasonal_nb_models[[area]] <- tsglm(
+    ts(y, start = c(2010, 1), frequency = 12),
+    model = list(
+      past_obs = c(1, 12),
+      past_mean = 1
+    ),
+    link = "identity",
+    distr = "nbinom"
+  )
+}
+```
+
+
+
+6.4 Display model summaries
+
+```{r}
+# Display fitted model summaries
+for (area in areas) {
+
+  cat("\nSeasonal Negative Binomial INGARCH -",
+      area, "\n")
+
+  print(summary(seasonal_nb_models[[area]]))
+}
+```
+
+
+6.5 Check estimated coefficients
+
+```{r}
+# Extract estimated model coefficients
+for (area in areas) {
+
+  cat("\nCoefficients -", area, "\n")
+
+  print(coef(seasonal_nb_models[[area]]))
+}
+```
+
+
+6.6 Check model stability
+
+
+```{r}
+# Check the mean stability condition
+for (area in areas) {
+
+  parameters <- coef(
+    seasonal_nb_models[[area]]
+  )
+
+  persistence <- sum(
+    parameters[c("beta_1",
+                 "beta_12",
+                 "alpha_1")]
+  )
+
+  cat("\nArea:", area,
+      "\nPersistence:", persistence,
+      "\nMean stability:", persistence < 1,
+      "\n")
+}
+```
+
+
+
+6.7 Generate validation forecasts
+
+```{r}
+# Create a table for seasonal NB forecasts
+seasonal_nb_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract validation observations
+  valid <- subset(validation_data,
+                  district == area)
+
+  # Generate fixed-origin forecasts
+  pred <- predict(
+    seasonal_nb_models[[area]],
+    n.ahead = nrow(valid)
+  )$pred
+
+  # Store actual values and forecasts
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    Seasonal_NB = as.numeric(pred)
+  )
+
+  seasonal_nb_forecasts <- rbind(
+    seasonal_nb_forecasts, results
+  )
+}
+
+print(seasonal_nb_forecasts)
+```
+
+
+6.8 Calculate forecasting accuracy
+
+```{r}
+# Create an accuracy table
+seasonal_nb_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(seasonal_nb_forecasts,
+              district == area)
+
+  # Calculate MAE and RMSE
+  errors <- accuracy(
+    d$Actual,
+    d$Seasonal_NB
+  )
+
+  results <- data.frame(
+    district = area,
+    Model = "Seasonal NB INGARCH",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  seasonal_nb_accuracy <- rbind(
+    seasonal_nb_accuracy,
+    results
+  )
+}
+
+print(seasonal_nb_accuracy,
+      row.names = FALSE)
+```
+
+
+
+6.9 Compare all six forecasting methods
+
+
+```{r}
+# Combine all accuracy results
+comparison_step6 <- rbind(
+  baseline_accuracy,
+  poisson_accuracy,
+  nb_accuracy,
+  seasonal_poisson_accuracy,
+  seasonal_nb_accuracy
+)
+
+# Arrange results by district and RMSE
+comparison_step6 <- comparison_step6[
+  order(comparison_step6$district,
+        comparison_step6$RMSE), ]
+
+print(comparison_step6,
+      row.names = FALSE)
+```
+
+
+6.10 Plot actual and predicted values
+
+```{r}
+# Arrange three plots vertically
+par(mfrow = c(3, 1),
+    mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  p <- subset(seasonal_poisson_forecasts,
+              district == area)
+
+  n <- subset(seasonal_nb_forecasts,
+              district == area)
+
+  # Plot actual values
+  plot(
+    p$date, p$Actual,
+    type = "l",
+    col = "black",
+    lwd = 2,
+    ylim = range(
+      p$Actual,
+      p$Seasonal_Poisson,
+      n$Seasonal_NB
+    ),
+    main = paste("Seasonal INGARCH -", area),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  # Seasonal Poisson forecasts
+  lines(p$date, p$Seasonal_Poisson,
+        col = "blue", lty = 2, lwd = 3)
+
+  # Seasonal NB forecasts
+  lines(n$date, n$Seasonal_NB,
+        col = "red", lty = 3, lwd = 2)
+
+  legend(
+    "topright",
+    legend = c("Actual",
+               "Seasonal Poisson",
+               "Seasonal NB"),
+    col = c("black", "blue", "red"),
+    lty = c(1, 2, 3),
+    cex = 0.7,
+    bty = "n"
+  )
+}
+
+# Reset plot layout
+par(mfrow = c(1, 1))
+```
+
+
+
+
+
+Step 07: INAR(1) Model
+
+
+```{r}
+# Create a function to fit INAR(1) using CLS
+
+fit_inar <- function(y) {
+
+  n <- length(y)
+
+  # Previous observations
+  y_lag <- y[1:(n - 1)]
+
+  # Current observations
+  y_current <- y[2:n]
+
+  # Conditional least squares objective
+  objective <- function(par) {
+
+    alpha <- par[1]
+    lambda <- par[2]
+
+    predicted <- alpha * y_lag + lambda
+
+    sum((y_current - predicted)^2)
+  }
+
+  # Estimate parameters with constraints
+  fit <- optim(
+    par = c(0.5, max(mean(y) * 0.5, 0.001)),
+    fn = objective,
+    method = "L-BFGS-B",
+    lower = c(0, 0),
+    upper = c(0.999999, Inf)
+  )
+
+  # Store estimated parameters
+  alpha <- fit$par[1]
+  lambda <- fit$par[2]
+
+  fitted_values <- alpha * y_lag + lambda
+
+  return(list(
+    alpha = alpha,
+    lambda = lambda,
+    fitted = fitted_values,
+    residuals = y_current - fitted_values,
+    convergence = fit$convergence,
+    last_value = tail(y, 1)
+  ))
+}
+```
+
+
+7.6 Fit INAR(1) models for all three areas
+
+```{r}
+# Create a list to store INAR models
+inar_models <- list()
+
+# Fit INAR(1) models
+for (area in areas) {
+
+  # Extract development data
+  y <- subset(
+    development_data,
+    district == area
+  )$cases
+
+  # Fit INAR(1)
+  inar_models[[area]] <- fit_inar(y)
+}
+```
+
+
+
+7.7 Display estimated parameters
+
+```{r}
+# Create a parameter table
+inar_parameters <- data.frame()
+
+for (area in areas) {
+
+  model <- inar_models[[area]]
+
+  results <- data.frame(
+    district = area,
+    Alpha = model$alpha,
+    Lambda = model$lambda,
+    Convergence = model$convergence,
+    Stationary = model$alpha < 1
+  )
+
+  inar_parameters <- rbind(
+    inar_parameters,
+    results
+  )
+}
+
+print(inar_parameters, row.names = FALSE)
+```
+
+
+```{r}
+# Create a table for INAR forecasts
+inar_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract validation data
+  valid <- subset(
+    validation_data,
+    district == area
+  )
+
+  # Extract fitted model
+  model <- inar_models[[area]]
+
+  alpha <- model$alpha
+  lambda <- model$lambda
+
+  # Forecast horizon
+  h <- nrow(valid)
+
+  # Store forecasts
+  pred <- numeric(h)
+
+  # Last observed value
+  previous <- model$last_value
+
+  # Generate recursive forecasts
+  for (i in seq_len(h)) {
+
+    pred[i] <- alpha * previous + lambda
+
+    previous <- pred[i]
+  }
+
+  # Store results
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    INAR = pred
+  )
+
+  inar_forecasts <- rbind(
+    inar_forecasts,
+    results
+  )
+}
+
+print(inar_forecasts)
+```
+
+
+
+7.9 Calculate forecasting accuracy
+```{r}
+# Create an accuracy table
+inar_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(
+    inar_forecasts,
+    district == area
+  )
+
+  # Calculate MAE and RMSE
+  errors <- accuracy(
+    d$Actual,
+    d$INAR
+  )
+
+  results <- data.frame(
+    district = area,
+    Model = "INAR(1)",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  inar_accuracy <- rbind(
+    inar_accuracy,
+    results
+  )
+}
+
+print(inar_accuracy, row.names = FALSE)
+```
+
+
+
+7.10 Compare all seven forecasting methods
+
+```{r}
+# Combine all forecasting accuracy results
+
+comparison_step7 <- rbind(
+  baseline_accuracy,
+  poisson_accuracy,
+  nb_accuracy,
+  seasonal_poisson_accuracy,
+  seasonal_nb_accuracy,
+  inar_accuracy
+)
+
+# Arrange results by area and RMSE
+comparison_step7 <- comparison_step7[
+  order(
+    comparison_step7$district,
+    comparison_step7$RMSE
+  ), 
+]
+
+print(comparison_step7, row.names = FALSE)
+```
+
+
+
+7.11 Plot actual and predicted values
+
+```{r}
+# Arrange three plots vertically
+par(
+  mfrow = c(3, 1),
+  mar = c(4, 4, 3, 1)
+)
+
+for (area in areas) {
+
+  d <- subset(
+    inar_forecasts,
+    district == area
+  )
+
+  # Plot actual dengue cases
+  plot(
+    d$date,
+    d$Actual,
+    type = "l",
+    col = "black",
+    lwd = 2,
+    ylim = range(d$Actual, d$INAR),
+    main = paste("INAR(1) Forecasts -", area),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  # Add INAR forecasts
+  lines(
+    d$date,
+    d$INAR,
+    col = "blue",
+    lty = 2,
+    lwd = 2
+  )
+
+  legend(
+    "topright",
+    legend = c("Actual", "INAR(1)"),
+    col = c("black", "blue"),
+    lty = c(1, 2),
+    lwd = 2,
+    cex = 0.7,
+    bty = "n"
+  )
+}
+
+# Reset plot layout
+par(mfrow = c(1, 1))
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 08: Model Diagnostics
+
+
+```{r}
+# Combine all fitted INGARCH models
+
+ingarch_models <- list(
+  "Poisson INGARCH(1,1)" = poisson_models,
+  "NB INGARCH(1,1)" = nb_models,
+  "Seasonal Poisson INGARCH" = seasonal_poisson_models,
+  "Seasonal NB INGARCH" = seasonal_nb_models
+)
+
+names(ingarch_models)
+```
+
+
+8.5 Extract Pearson residuals from INGARCH models
+
+```{r}
+# Create a list to store residuals
+
+diagnostic_residuals <- list()
+
+for (area in areas) {
+
+  diagnostic_residuals[[area]] <- list()
+
+  for (model_name in names(ingarch_models)) {
+
+    model <- ingarch_models[[model_name]][[area]]
+
+    # Extract Pearson residuals
+    r <- as.numeric(
+      residuals(model, type = "pearson")
+    )
+
+    # Remove non-finite values
+    r <- r[is.finite(r)]
+
+    # Store residuals
+    diagnostic_residuals[[area]][[model_name]] <- r
+  }
+}
+```
+
+
+
+8.6 Calculate Pearson residuals for INAR(1)
+```{r}
+# Calculate INAR Pearson residuals
+
+for (area in areas) {
+
+  y <- subset(
+    development_data,
+    district == area
+  )$cases
+
+  model <- inar_models[[area]]
+
+  alpha <- model$alpha
+  lambda <- model$lambda
+
+  # Lagged observations
+  y_lag <- head(y, -1)
+
+  # Current observations
+  y_current <- tail(y, -1)
+
+  # Conditional mean
+  mu <- alpha * y_lag + lambda
+
+  # Conditional variance
+  variance <- alpha * (1 - alpha) * y_lag + lambda
+
+  # Pearson residuals
+  r <- (y_current - mu) /
+    sqrt(pmax(variance, 1e-8))
+
+  # Store residuals
+  diagnostic_residuals[[area]][["INAR(1)"]] <- r
+}
+```
+
+
+
+
+```{r}
+# Check residual lengths
+
+for (area in areas) {
+
+  cat("\nArea:", area, "\n")
+
+  print(
+    sapply(
+      diagnostic_residuals[[area]],
+      length
+    )
+  )
+}
+```
+
+
+
+
+8.7 Residual time plots
+
+```{r}
+# Residual time plots
+
+for (area in areas) {
+
+  par(
+    mfrow = c(3, 2),
+    mar = c(4, 4, 3, 1)
+  )
+
+  for (model_name in names(
+    diagnostic_residuals[[area]]
+  )) {
+
+    r <- diagnostic_residuals[[area]][[model_name]]
+
+    plot(
+      r,
+      type = "l",
+      col = "blue",
+      main = paste(area, "\n", model_name),
+      xlab = "Observation",
+      ylab = "Pearson Residual"
+    )
+
+    abline(
+      h = 0,
+      col = "red",
+      lty = 2,
+      lwd = 2
+    )
+  }
+}
+
+par(mfrow = c(1, 1))
+```
+
+
+
+8.8 Residual ACF plots
+
+```{r}
+# Residual ACF plots
+
+for (area in areas) {
+
+  par(
+    mfrow = c(3, 2),
+    mar = c(4, 4, 3, 1)
+  )
+
+  for (model_name in names(
+    diagnostic_residuals[[area]]
+  )) {
+
+    r <- diagnostic_residuals[[area]][[model_name]]
+
+    acf(
+      r,
+      lag.max = 24,
+      main = paste(area, "\n", model_name),
+      xlab = "Lag"
+    )
+  }
+}
+
+par(mfrow = c(1, 1))
+```
+
+
+
+
+
+8.9 Ljung–Box test
+
+
+```{r}
+# Create diagnostic results table
+
+diagnostic_summary <- data.frame()
+
+for (area in areas) {
+
+  for (model_name in names(
+    diagnostic_residuals[[area]]
+  )) {
+
+    r <- diagnostic_residuals[[area]][[model_name]]
+
+    # Ljung-Box tests
+    lb12 <- Box.test(
+      r,
+      lag = 12,
+      type = "Ljung-Box",
+      fitdf = 0
+    )
+
+    lb24 <- Box.test(
+      r,
+      lag = 24,
+      type = "Ljung-Box",
+      fitdf = 0
+    )
+
+    # Store results
+    results <- data.frame(
+      district = area,
+      Model = model_name,
+      Residual_Mean = mean(r),
+      Residual_Variance = var(r),
+      LB12_pvalue = lb12$p.value,
+      LB24_pvalue = lb24$p.value
+    )
+
+    diagnostic_summary <- rbind(
+      diagnostic_summary,
+      results
+    )
+  }
+}
+
+print(
+  diagnostic_summary,
+  row.names = FALSE,
+  digits = 5
+)
+
+
+```
+
+
+
+
+
+8.12 Combine diagnostics with forecasting accuracy
+
+```{r}
+# Combine validation accuracy and diagnostics
+
+overall_diagnostics <- merge(
+  comparison_step7,
+  diagnostic_summary,
+  by = c("district", "Model"),
+  all.x = TRUE
+)
+
+# Arrange by district and RMSE
+
+overall_diagnostics <- overall_diagnostics[
+  order(
+    overall_diagnostics$district,
+    overall_diagnostics$RMSE
+  ),
+]
+
+print(
+  overall_diagnostics,
+  row.names = FALSE,
+  digits = 5
+)
+```
+
+
+
+
+8.13 Check Colombo seasonal model estimation
+
+```{r}
+# Inspect Colombo model estimation
+
+summary(poisson_models[["Colombo"]])
+
+summary(seasonal_poisson_models[["Colombo"]])
+
+# Compare reported log-likelihoods
+
+logLik(poisson_models[["Colombo"]])
+
+logLik(seasonal_poisson_models[["Colombo"]])
+
+# Inspect available model components
+
+names(seasonal_poisson_models[["Colombo"]])
+
+# Inspect estimation details if available
+
+str(
+  seasonal_poisson_models[["Colombo"]]$optim,
+  max.level = 2
+)
+```
+
+
+
+8.14 Save diagnostic results
+
+```{r}
+# Save diagnostic results
+
+write.csv(
+  diagnostic_summary,
+  "Model_Diagnostic_Summary.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  overall_diagnostics,
+  "Overall_Model_Diagnostics.csv",
+  row.names = FALSE
+)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 09: Model refinement and final model comparison
+
+9.1 Check the effective sample sizes
+
+```{r}
+# Check effective sample sizes
+
+data.frame(
+  Model = c(
+    "Poisson INGARCH",
+    "Seasonal Poisson INGARCH"
+  ),
+  Total_Observations = c(
+    poisson_models[["Colombo"]]$n_obs,
+    seasonal_poisson_models[["Colombo"]]$n_obs
+  ),
+  Effective_Observations = c(
+    poisson_models[["Colombo"]]$n_eff,
+    seasonal_poisson_models[["Colombo"]]$n_eff
+  )
+)
+```
+
+
+
+9.2 Identify remaining residual autocorrelation
+
+```{r}
+# Identify significant residual ACF lags
+
+for (area in areas) {
+
+  # Extract NB INGARCH Pearson residuals
+  r <- diagnostic_residuals[[area]][["NB INGARCH(1,1)"]]
+
+  # Calculate residual autocorrelations
+  acf_result <- acf(
+    r,
+    lag.max = 24,
+    plot = FALSE
+  )
+
+  # Extract ACF values excluding lag 0
+  acf_values <- as.numeric(acf_result$acf)[-1]
+
+  # Calculate approximate confidence limit
+  limit <- 1.96 / sqrt(length(r))
+
+  # Identify significant lags
+  significant_lags <- which(
+    abs(acf_values) > limit
+  )
+
+  # Display results for each area
+  cat("\nArea:", area, "\n")
+
+  print(data.frame(
+    Lag = significant_lags,
+    ACF = acf_values[significant_lags]
+  ))
+}
+```
+
+9.3 Inspect the NB residual ACF plots separately
+```{r}
+# Plot NB INGARCH residual ACF
+
+par(mfrow = c(3, 1), mar = c(4, 4, 3, 1))
+
+for (area in areas) {
+
+  # Extract Pearson residuals
+  r <- diagnostic_residuals[[area]][["NB INGARCH(1,1)"]]
+
+  # Plot residual ACF
+  acf(
+    r,
+    lag.max = 24,
+    main = paste("NB INGARCH Residual ACF -", area)
+  )
+}
+
+# Reset plot layout
+par(mfrow = c(1, 1))
+```
+
+
+
+9.4 Create the overall information criteria table
+
+```{r}
+# Create information criteria table
+
+information_criteria <- data.frame()
+
+for (area in areas) {
+
+  for (model_name in names(ingarch_models)) {
+
+    model <- ingarch_models[[model_name]][[area]]
+
+    results <- data.frame(
+      district = area,
+      Model = model_name,
+      N_effective = model$n_eff,
+      LogLikelihood = as.numeric(logLik(model)),
+      AIC = AIC(model),
+      BIC = BIC(model)
+    )
+
+    information_criteria <- rbind(
+      information_criteria,
+      results
+    )
+  }
+}
+
+print(
+  information_criteria,
+  row.names = FALSE,
+  digits = 6
+)
+```
+
+
+
+9.5 Create the comprehensive model comparison table
+
+```{r}
+# Combine forecasting accuracy, diagnostics and AIC/BIC
+
+final_comparison <- merge(
+  overall_diagnostics,
+  information_criteria,
+  by = c("district", "Model"),
+  all.x = TRUE
+)
+
+# Arrange by district and validation RMSE
+
+final_comparison <- final_comparison[
+  order(
+    final_comparison$district,
+    final_comparison$RMSE
+  ),
+]
+
+print(
+  final_comparison,
+  row.names = FALSE,
+  digits = 5
+)
+```
+
+
+
+9.6 Save the comparison table
+
+```{r}
+write.csv(
+  final_comparison,
+  "Final_Model_Comparison.csv",
+  row.names = FALSE
+)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 10 – Model Refinement and Best Model Selection
+
+```{r}
+# Create a list to store refined models
+refined_nb_models <- list()
+
+# Selected areas for model refinement
+refinement_areas <- c("Colombo", "Trincomalee")
+
+# Fit refined Negative Binomial models
+for (area in refinement_areas) {
+
+  # Extract development data (2010-2017)
+  y <- subset(development_data,
+              district == area)$cases
+
+  # Select observed count lags
+  if (area == "Colombo") {
+    selected_lags <- c(1, 6, 12)
+  } else {
+    selected_lags <- c(1, 12)
+  }
+
+  # Fit log-linear Negative Binomial model
+  refined_nb_models[[area]] <- tsglm(
+    ts(y, start = c(2010, 1), frequency = 12),
+    model = list(
+      past_obs = selected_lags,
+      past_mean = 1
+    ),
+    link = "log",
+    distr = "nbinom"
+  )
+}
+```
+
+
+10.2 Display model summaries
+
+```{r}
+# Display refined model summaries
+
+for (area in refinement_areas) {
+
+  cat("\nRefined NB Model -", area, "\n")
+
+  print(summary(refined_nb_models[[area]]))
+}
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+# Create an empty forecast table
+refined_nb_forecasts <- data.frame()
+
+set.seed(123)
+
+for (area in refinement_areas) {
+
+  # Extract validation observations
+  valid <- subset(
+    validation_data,
+    district == area
+  )
+
+  # Generate fixed-origin forecasts
+  pred <- predict(
+    refined_nb_models[[area]],
+    n.ahead = nrow(valid)
+  )$pred
+
+  # Store forecast results
+  results <- data.frame(
+    district = area,
+    date = valid$date,
+    Actual = valid$cases,
+    Refined_NB = as.numeric(pred)
+  )
+
+  refined_nb_forecasts <- rbind(
+    refined_nb_forecasts,
+    results
+  )
+}
+
+print(refined_nb_forecasts)
+```
+
+
+
+Step 10.4 – Calculate forecasting accuracy
+
+```{r}
+# Create accuracy results table
+refined_nb_accuracy <- data.frame()
+
+for (area in refinement_areas) {
+
+  d <- subset(
+    refined_nb_forecasts,
+    district == area
+  )
+
+  # Calculate forecasting errors
+  errors <- accuracy(
+    d$Actual,
+    d$Refined_NB
+  )
+
+  results <- data.frame(
+    district = area,
+    Model = "Refined NB INGARCH",
+    MAE = errors["MAE"],
+    RMSE = errors["RMSE"]
+  )
+
+  refined_nb_accuracy <- rbind(
+    refined_nb_accuracy,
+    results
+  )
+}
+
+print(
+  refined_nb_accuracy,
+  row.names = FALSE
+)
+```
+
+
+
+
+Step 10.5 – Plot actual and forecasted values
+
+```{r}
+par(
+  mfrow = c(2, 1),
+  mar = c(4, 4, 3, 1)
+)
+
+for (area in refinement_areas) {
+
+  d <- subset(
+    refined_nb_forecasts,
+    district == area
+  )
+
+  plot(
+    d$date,
+    d$Actual,
+    type = "l",
+    col = "black",
+    lwd = 2,
+    ylim = range(d$Actual, d$Refined_NB),
+    main = paste("Refined NB Forecast -", area),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  lines(
+    d$date,
+    d$Refined_NB,
+    col = "blue",
+    lty = 2,
+    lwd = 2
+  )
+
+  legend(
+    "topright",
+    legend = c("Actual", "Refined NB"),
+    col = c("black", "blue"),
+    lty = c(1, 2),
+    bty = "n"
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+
+
+Step 10.6 – Extract Pearson residuals
+
+```{r}
+# Create a list to store residuals
+refined_nb_residuals <- list()
+
+for (area in refinement_areas) {
+
+  r <- as.numeric(
+    residuals(
+      refined_nb_models[[area]],
+      type = "pearson"
+    )
+  )
+
+  # Remove non-finite values
+  r <- r[is.finite(r)]
+
+  refined_nb_residuals[[area]] <- r
+}
+```
+
+
+Step 10.7 – Residual time plots and ACF plots
+
+```{r}
+par(
+  mfrow = c(2, 2),
+  mar = c(4, 4, 3, 1)
+)
+
+for (area in refinement_areas) {
+
+  r <- refined_nb_residuals[[area]]
+
+  # Residual time plot
+  plot(
+    r,
+    type = "l",
+    col = "blue",
+    main = paste("Residuals -", area),
+    xlab = "Observation",
+    ylab = "Pearson Residual"
+  )
+
+  abline(
+    h = 0,
+    col = "red",
+    lty = 2
+  )
+
+  # Residual ACF plot
+  acf(
+    r,
+    lag.max = 24,
+    main = paste("Residual ACF -", area)
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+
+
+Step 10.8 – Ljung–Box test
+```{r}
+# Create diagnostic results table
+refined_nb_diagnostics <- data.frame()
+
+for (area in refinement_areas) {
+
+  r <- refined_nb_residuals[[area]]
+
+  # Ljung-Box tests
+  lb12 <- Box.test(
+    r,
+    lag = 12,
+    type = "Ljung-Box",
+    fitdf = 0
+  )
+
+  lb24 <- Box.test(
+    r,
+    lag = 24,
+    type = "Ljung-Box",
+    fitdf = 0
+  )
+
+  results <- data.frame(
+    district = area,
+    Model = "Refined NB INGARCH",
+    Residual_Mean = mean(r),
+    Residual_Variance = var(r),
+    LB12_pvalue = lb12$p.value,
+    LB24_pvalue = lb24$p.value
+  )
+
+  refined_nb_diagnostics <- rbind(
+    refined_nb_diagnostics,
+    results
+  )
+}
+
+print(
+  refined_nb_diagnostics,
+  row.names = FALSE,
+  digits = 5
+)
+```
+
+
+
+Step 10.9 – Create updated comprehensive model comparison table
+
+```{r}
+# Create information criteria table
+refined_nb_ic <- data.frame()
+
+for (area in refinement_areas) {
+
+  model <- refined_nb_models[[area]]
+
+  results <- data.frame(
+    district = area,
+    Model = "Refined NB INGARCH",
+    N_effective = model$n_eff,
+    LogLikelihood = as.numeric(logLik(model)),
+    AIC = AIC(model),
+    BIC = BIC(model)
+  )
+
+  refined_nb_ic <- rbind(
+    refined_nb_ic,
+    results
+  )
+}
+
+# Combine accuracy and diagnostics
+refined_comparison <- merge(
+  refined_nb_accuracy,
+  refined_nb_diagnostics,
+  by = c("district", "Model")
+)
+
+# Add information criteria
+refined_comparison <- merge(
+  refined_comparison,
+  refined_nb_ic,
+  by = c("district", "Model")
+)
+
+# Combine original and refined models
+updated_comparison <- rbind(
+  final_comparison,
+  refined_comparison
+)
+
+# Arrange by district and RMSE
+updated_comparison <- updated_comparison[
+  order(
+    updated_comparison$district,
+    updated_comparison$RMSE
+  ),
+]
+
+print(
+  updated_comparison,
+  row.names = FALSE,
+  digits = 5
+)
+```
+
+Step 10.10 – Save updated comparison results
+
+```{r}
+write.csv(
+  updated_comparison,
+  "Updated_Model_Comparison.csv",
+  row.names = FALSE
+)
+```
+
+
+
+
+
+Step 11.2 – Create final model selection table
+```{r}
+# Define the selected forecasting models
+
+selected_models <- data.frame(
+  district = c(
+    "Colombo",
+    "Trincomalee",
+    "Mullaitivu"
+  ),
+  Model = rep("NB INGARCH(1,1)", 3)
+)
+
+print(selected_models, row.names = FALSE)
+```
+
+Step 11.3 – Extract selected model performance
+```{r}
+# Extract evaluation results for selected models
+
+selected_model_summary <- merge(
+  selected_models,
+  updated_comparison,
+  by = c("district", "Model")
+)
+
+print(
+  selected_model_summary,
+  row.names = FALSE,
+  digits = 5
+)
+```
+Step 11.4 – Check selected model stability
+```{r}
+# Create stability results table
+
+selected_stability <- data.frame()
+
+for (area in areas) {
+
+  parameters <- coef(
+    nb_models[[area]]
+  )
+
+  beta <- parameters["beta_1"]
+  alpha <- parameters["alpha_1"]
+
+  persistence <- beta + alpha
+
+  results <- data.frame(
+    district = area,
+    Beta = as.numeric(beta),
+    Alpha = as.numeric(alpha),
+    Persistence = as.numeric(persistence),
+    Stationary = (
+      parameters["(Intercept)"] > 0 &
+      beta >= 0 &
+      alpha >= 0 &
+      persistence < 1
+    )
+  )
+
+  selected_stability <- rbind(
+    selected_stability,
+    results
+  )
+}
+
+print(
+  selected_stability,
+  row.names = FALSE
+)
+```
+
+
+```{r}
+# Compare selected models with best baseline
+
+baseline_comparison <- data.frame()
+
+for (area in areas) {
+
+  b <- subset(
+    baseline_accuracy,
+    district == area
+  )
+
+  best_baseline <- b[which.min(b$RMSE), ]
+
+  s <- subset(
+    selected_model_summary,
+    district == area
+  )
+
+  improvement <- (
+    (best_baseline$RMSE - s$RMSE) /
+      best_baseline$RMSE
+  ) * 100
+
+  results <- data.frame(
+    district = area,
+    Best_Baseline = best_baseline$Model,
+    Baseline_RMSE = best_baseline$RMSE,
+    Selected_Model = s$Model,
+    Selected_RMSE = s$RMSE,
+    Improvement_Percentage = improvement
+  )
+
+  baseline_comparison <- rbind(
+    baseline_comparison,
+    results
+  )
+}
+
+print(
+  baseline_comparison,
+  row.names = FALSE,
+  digits = 5
+)
+```
+
+
+
+Step 11.6 – Save selected model results
+```{r}
+write.csv(
+  selected_model_summary,
+  "Selected_Model_Summary.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  selected_stability,
+  "Selected_Model_Stability.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  baseline_comparison,
+  "Selected_Model_Baseline_Comparison.csv",
+  row.names = FALSE
+)
+```
+
+
+
+
+
+
+Step 12 – Final Model Refitting
+
+```{r}
+# Verify full training period
+
+range(train_data$date)
+
+# Check observations per area
+
+table(train_data$district)
+
+# Verify testing period
+
+range(test_data$date)
+
+table(test_data$district)
+```
+
+```{r}
+# Load required package
+
+library(tscount)
+
+# Create a list to store final fitted models
+
+final_nb_models <- list()
+
+# Refit the selected model for each area
+
+for (area in areas) {
+
+  # Extract full training data
+
+  y <- subset(
+    train_data,
+    district == area
+  )$cases
+
+  # Fit NB INGARCH(1,1)
+
+  final_nb_models[[area]] <- tsglm(
+    ts(
+      y,
+      start = c(2010, 1),
+      frequency = 12
+    ),
+    model = list(
+      past_obs = 1,
+      past_mean = 1
+    ),
+    link = "identity",
+    distr = "nbinom"
+  )
+}
+```
+
+
+```{r}
+# Display final fitted model summaries
+
+for (area in areas) {
+
+  cat(
+    "\nFinal NB INGARCH Model -",
+    area,
+    "\n"
+  )
+
+  print(
+    summary(final_nb_models[[area]])
+  )
+}
+```
+
+
+```{r}
+# Create a coefficient summary table
+
+final_coefficients <- data.frame()
+
+for (area in areas) {
+
+  model <- final_nb_models[[area]]
+
+  parameters <- coef(model)
+
+  results <- data.frame(
+    district = area,
+    Intercept = unname(parameters["(Intercept)"]),
+    Beta_1 = unname(parameters["beta_1"]),
+    Alpha_1 = unname(parameters["alpha_1"])
+  )
+
+  final_coefficients <- rbind(
+    final_coefficients,
+    results
+  )
+}
+
+print(
+  final_coefficients,
+  row.names = FALSE,
+  digits = 6
+)
+```
+
+
+```{r}
+# Create final stability table
+
+final_stability <- data.frame()
+
+for (area in areas) {
+
+  parameters <- coef(
+    final_nb_models[[area]]
+  )
+
+  intercept <- unname(parameters["(Intercept)"])
+
+  beta <- unname(parameters["beta_1"])
+
+  alpha <- unname(parameters["alpha_1"])
+
+  persistence <- beta + alpha
+
+  results <- data.frame(
+    district = area,
+    Beta = beta,
+    Alpha = alpha,
+    Persistence = persistence,
+    Stationary = (
+      intercept > 0 &
+      beta >= 0 &
+      alpha >= 0 &
+      persistence < 1
+    )
+  )
+
+  final_stability <- rbind(
+    final_stability,
+    results
+  )
+}
+
+print(
+  final_stability,
+  row.names = FALSE
+)
+```
+
+
+```{r}
+# Compare development and final models
+
+parameter_comparison <- data.frame()
+
+for (area in areas) {
+
+  old <- coef(nb_models[[area]])
+
+  new <- coef(final_nb_models[[area]])
+
+  results <- data.frame(
+    district = area,
+    Parameter = names(old),
+    Development_Estimate = as.numeric(old),
+    Final_Estimate = as.numeric(
+      new[names(old)]
+    )
+  )
+
+  parameter_comparison <- rbind(
+    parameter_comparison,
+    results
+  )
+}
+
+print(
+  parameter_comparison,
+  row.names = FALSE,
+  digits = 6
+)
+```
+
+
+
+```{r}
+# Create final residual diagnostics table
+
+final_diagnostics <- data.frame()
+
+for (area in areas) {
+
+  model <- final_nb_models[[area]]
+
+  # Extract Pearson residuals
+
+  r <- as.numeric(
+    residuals(model, type = "pearson")
+  )
+
+  # Remove non-finite residuals if any
+
+  r <- r[is.finite(r)]
+
+  # Ljung-Box tests
+
+  lb12 <- Box.test(
+    r,
+    lag = 12,
+    type = "Ljung-Box",
+    fitdf = 0
+  )
+
+  lb24 <- Box.test(
+    r,
+    lag = 24,
+    type = "Ljung-Box",
+    fitdf = 0
+  )
+
+  results <- data.frame(
+    district = area,
+    Residual_Mean = mean(r),
+    Residual_Variance = var(r),
+    LB12_pvalue = lb12$p.value,
+    LB24_pvalue = lb24$p.value
+  )
+
+  final_diagnostics <- rbind(
+    final_diagnostics,
+    results
+  )
+}
+
+print(
+  final_diagnostics,
+  row.names = FALSE,
+  digits = 6
+)
+```
+
+
+
+```{r}
+# Plot final model residual ACF
+
+par(
+  mfrow = c(3, 1),
+  mar = c(4, 4, 3, 1)
+)
+
+for (area in areas) {
+
+  r <- as.numeric(
+    residuals(
+      final_nb_models[[area]],
+      type = "pearson"
+    )
+  )
+
+  r <- r[is.finite(r)]
+
+  acf(
+    r,
+    lag.max = 24,
+    main = paste(
+      "Final NB INGARCH Residual ACF -",
+      area
+    )
+  )
+}
+
+# Reset plot layout
+
+par(mfrow = c(1, 1))
+```
+
+
+
+```{r}
+# Save fitted model objects
+
+saveRDS(
+  final_nb_models,
+  "Final_NB_Models.rds"
+)
+
+# Save final coefficient table
+
+write.csv(
+  final_coefficients,
+  "Final_Model_Coefficients.csv",
+  row.names = FALSE
+)
+
+# Save stability results
+
+write.csv(
+  final_stability,
+  "Final_Model_Stability.csv",
+  row.names = FALSE
+)
+
+# Save diagnostic results
+
+write.csv(
+  final_diagnostics,
+  "Final_Model_Diagnostics.csv",
+  row.names = FALSE
+)
+```
+
