@@ -1,0 +1,976 @@
+---
+title: "Count Time Series Project"
+author: "Nethmi Apsara"
+date: "2026-11-24"
+output:
+  word_document: default
+  html_document: default
+---
+
+
+# Install packages (run only once)
+install.packages("tidyverse")
+install.packages("readxl")
+install.packages("lubridate")
+```{r}
+# Load packages
+library(tidyverse)
+library(readxl)
+library(lubridate)
+```
+
+
+```{r}
+#Import the dataset
+
+dengue <- read_excel("D:/3rd Year 2nd Sem/STAT/4th yr/Advanced Topics in Time Series/project/Copy of Dengue_Data (2010-2020).xlsx")
+```
+
+
+```{r}
+#View the dataset
+
+# First 6 observations
+head(dengue)
+
+# Last 6 observations
+tail(dengue)
+
+# Dataset structure
+str(dengue)
+
+# Number of rows and columns
+dim(dengue)
+
+# Column names
+names(dengue)
+```
+
+
+
+```{r}
+#Data preparation and cleaning
+
+#We rename the columns into simple names and convert the date column into R's Date format.
+
+
+dengue <- dengue %>%
+  rename(
+    date = Date,
+    district = City,
+    cases = Value
+  ) %>%
+  mutate(
+    date = as.Date(date)
+  )
+
+# Check the result
+str(dengue)
+head(dengue)
+```
+
+
+
+```{r}
+#Check the date range
+
+min(dengue$date, na.rm = TRUE)
+max(dengue$date, na.rm = TRUE)
+```
+
+```{r}
+#Check the number of districts
+
+# Number of unique districts
+n_distinct(dengue$district)
+
+# District names
+sort(unique(dengue$district))
+
+# Number of observations for each district
+dengue %>%
+  count(district, sort = TRUE)
+```
+
+
+
+```{r}
+#Check missing values
+
+
+# Count missing values in each column
+colSums(is.na(dengue))
+
+# Total missing values
+sum(is.na(dengue))
+```
+
+```{r}
+missing_summary <- dengue %>%
+  summarise(
+    across(
+      everything(),
+      ~ sum(is.na(.)) / n() * 100
+    )
+  )
+
+missing_summary
+```
+
+```{r}
+#Check duplicate observations
+
+
+# Check completely duplicated rows
+sum(duplicated(dengue))
+
+# Check duplicated district-month combinations
+duplicate_records <- dengue %>%
+  count(district, date) %>%
+  filter(n > 1)
+
+duplicate_records
+```
+
+```{r}
+#Check invalid values
+
+
+# Check negative values
+dengue %>%
+  filter(cases < 0)
+
+# Check zero values
+dengue %>%
+  filter(cases == 0)
+
+# Check non-integer values
+dengue %>%
+  filter(cases %% 1 != 0)
+
+# Summary of cases
+summary(dengue$cases)
+```
+
+```{r}
+# Create expected monthly dates
+expected_dates <- seq(
+  from = as.Date("2010-01-01"),
+  to = as.Date("2020-12-01"),
+  by = "month"
+)
+
+# Create all expected district-month combinations
+expected_data <- expand_grid(
+  district = unique(dengue$district),
+  date = expected_dates
+)
+
+# Find missing district-month combinations
+missing_months <- expected_data %>%
+  anti_join(
+    dengue,
+    by = c("district", "date")
+  )
+
+# Display missing combinations
+missing_months
+
+# Number of missing district-month combinations
+nrow(missing_months)
+```
+The result is 0, all expected district-month combinations are present.
+
+
+
+```{r}
+#Descriptive statistics
+
+#Descriptive statistics help us understand the distribution of dengue cases in each district.
+
+
+
+#Overall descriptive statistics
+dengue %>%
+  summarise(
+    Total_Cases = sum(cases, na.rm = TRUE),
+    Mean = mean(cases, na.rm = TRUE),
+    Median = median(cases, na.rm = TRUE),
+    Variance = var(cases, na.rm = TRUE),
+    Standard_Deviation = sd(cases, na.rm = TRUE),
+    Minimum = min(cases, na.rm = TRUE),
+    Maximum = max(cases, na.rm = TRUE)
+  )
+```
+
+
+```{r}
+#District-wise descriptive statistics
+
+district_summary <- dengue %>%
+  group_by(district) %>%
+  summarise(
+    Total_Cases = sum(cases, na.rm = TRUE),
+    Mean = mean(cases, na.rm = TRUE),
+    Median = median(cases, na.rm = TRUE),
+    Variance = var(cases, na.rm = TRUE),
+    SD = sd(cases, na.rm = TRUE),
+    Minimum = min(cases, na.rm = TRUE),
+    Maximum = max(cases, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+district_summary
+```
+
+
+```{r}
+#Arrange districts by total dengue cases
+
+#This identifies the districts with the highest total reported dengue cases over the study period.
+
+district_summary %>%
+  arrange(desc(Total_Cases))
+
+```
+
+
+
+```{r}
+#Visualise the data
+
+#National monthly dengue cases
+
+
+national_data <- dengue %>%
+  group_by(date) %>%
+  summarise(
+    total_cases = sum(cases, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+head(national_data)
+```
+
+```{r}
+#Plot the national trend:
+
+ggplot(national_data, aes(x = date, y = total_cases)) +
+  geom_line() +
+  labs(
+    title = "Monthly Dengue Cases in Sri Lanka (2010–2020)",
+    x = "Year",
+    y = "Number of Dengue Cases"
+  ) +
+  theme_minimal()
+
+
+
+#What should you observe?
+#- Are dengue cases increasing or decreasing?
+#- Are there major peaks?
+#- Are there periods with unusually high dengue cases?
+#- Are there possible seasonal patterns?
+
+```
+
+
+
+```{r}
+#District-wise monthly trends
+
+ggplot(dengue, aes(x = date, y = cases)) +
+  geom_line() +
+  facet_wrap(~ district, scales = "free_y") +
+  labs(
+    title = "Monthly Dengue Cases by District (2010–2020)",
+    x = "Year",
+    y = "Number of Dengue Cases"
+  ) +
+  theme_minimal()
+
+
+```
+
+
+```{r}
+#Compare total cases among districts
+
+ggplot(district_summary,
+       aes(x = reorder(district, Total_Cases),
+           y = Total_Cases)) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Total Dengue Cases by District (2010–2020)",
+    x = "District",
+    y = "Total Dengue Cases"
+  ) +
+  theme_minimal()
+
+
+
+#This graph helps identify districts with higher and lower total reported cases.
+```
+
+
+```{r}
+#Distribution of dengue cases
+
+ggplot(dengue, aes(x = cases)) +
+  geom_histogram(
+    bins = 30,
+    color = "black"
+  ) +
+  labs(
+    title = "Distribution of Monthly Dengue Cases",
+    x = "Number of Dengue Cases",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+
+
+#Interpretation: Check whether the distribution is symmetric or right-skewed, and whether a small number of months have very high case counts.
+
+
+```
+
+
+
+```{r}
+#Investigate seasonality
+
+#Dengue cases may show seasonal patterns. Since our data are monthly, we can compare average dengue cases for January, February, and so on.
+
+
+
+#Create year and month variables
+dengue <- dengue %>%
+  mutate(
+    year = year(date),
+    month = month(date, label = TRUE, abbr = TRUE)
+  )
+```
+
+
+
+```{r}
+#Calculate monthly average cases
+
+monthly_summary <- dengue %>%
+  group_by(month) %>%
+  summarise(
+    Average_Cases = mean(cases, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+monthly_summary
+```
+
+
+
+```{r}
+#Plot monthly seasonal patterns
+
+ggplot(monthly_summary,
+       aes(x = month, y = Average_Cases, group = 1)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average Monthly Dengue Cases",
+    x = "Month",
+    y = "Average Number of Cases"
+  ) +
+  theme_minimal()
+```
+
+
+
+```{r}
+# ||^^^What does this show?
+
+#It helps identify months that tend to have higher or lower average dengue cases across the study period.
+
+
+
+#For a more detailed seasonal comparison, we can also plot the annual patterns:
+
+
+ggplot(dengue,
+       aes(x = month, y = cases, group = factor(year))) +
+  geom_line(alpha = 0.5) +
+  facet_wrap(~ district, scales = "free_y") +
+  labs(
+    title = "Monthly Seasonal Patterns by District",
+    x = "Month",
+    y = "Dengue Cases"
+  ) +
+  theme_minimal()
+```
+
+
+
+```{r}
+#Check overdispersion and autocorrelation
+
+
+#These checks are particularly relevant because your research is about count time series models.
+
+
+# Compare mean and variance
+#For count data, the Poisson distribution assumes that the mean and variance are equal:
+
+
+#If the variance is considerably greater than the mean, this may indicate overdispersion.
+
+
+dispersion_summary <- dengue %>%
+  group_by(district) %>%
+  summarise(
+    Mean = mean(cases, na.rm = TRUE),
+    Variance = var(cases, na.rm = TRUE),
+    Dispersion_Ratio = Variance / Mean,
+    .groups = "drop"
+  )
+
+dispersion_summary
+```
+
+
+Interpretation:
+- Ratio approximately 1: Consistent with the Poisson mean-variance relationship.
+- Ratio greater than 1: Possible overdispersion.
+- Ratio less than 1: Possible underdispersion.
+Important: This is an initial descriptive check. For a time-series model, we should also examine model residuals and account for temporal dependence. Do not conclude that a district must use a Negative Binomial model from this ratio alone.
+
+ 
+ 
+ 
+```{r}
+#Check autocorrelation in the national series
+
+
+# Autocorrelation measures the relationship between observations at different time lags.
+
+
+
+
+# Create a monthly time series
+national_ts <- ts(
+  national_data$total_cases,
+  start = c(2010, 1),
+  frequency = 12
+)
+
+# Plot the time series
+plot(
+  national_ts,
+  main = "National Monthly Dengue Cases",
+  xlab = "Year",
+  ylab = "Dengue Cases"
+)
+
+# ACF plot
+acf(
+  national_ts,
+  lag.max = 36,
+  main = "ACF of National Dengue Cases"
+)
+```
+
+
+How to interpret the ACF plot:
+
+- Bars outside the blue dashed limits indicate statistically significant autocorrelation at those lags (approximately, under the usual ACF confidence limits).
+
+- A significant lag 1 suggests a relationship between consecutive months.
+
+- Repeated patterns around lags 12, 24, and 36 may indicate annual seasonality.
+
+
+
+```{r}
+#Optional – Seasonal ACF
+
+
+#For monthly time series, we can also use a seasonal difference to explore annual patterns.
+
+#This is an exploratory check. You do not need to decide on a seasonal model at this stage.
+
+# Seasonal difference at lag 12
+seasonal_diff <- diff(national_ts, lag = 12)
+
+plot(
+  seasonal_diff,
+  main = "Seasonally Differenced Dengue Cases",
+  xlab = "Year",
+  ylab = "Seasonal Difference"
+)
+
+acf(
+  seasonal_diff,
+  lag.max = 36,
+  main = "ACF of Seasonally Differenced Dengue Cases"
+)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Step 11 – Standardise reporting area names
+
+
+Your dataset has several spelling errors in the district names. Correct them before preparing the final graphs and report.
+
+```{r}
+dengue <- dengue %>%
+  mutate(
+    district = recode(
+      district,
+      "Anuradapura" = "Anuradhapura",
+      "Battocolo" = "Batticaloa",
+      "Kalminai" = "Kalmunai",
+      "Kegalla" = "Kegalle",
+      "Killinochchi" = "Kilinochchi",
+      "Mulative" = "Mullaitivu",
+      "N eliya" = "Nuwara Eliya",
+      "Puttalama" = "Puttalam",
+      "Rathnapura" = "Ratnapura",
+      "Trincomalee" = "Trincomalee",
+      "Vauniya" = "Vavuniya",
+      "Monaragala" = "Moneragala"
+    )
+  ) %>%
+  arrange(district, date)
+
+sort(unique(dengue$district))
+
+n_distinct(dengue$district)
+```
+
+
+
+Step 12 – Annual dengue case analysis
+
+You have already analysed monthly dengue trends. Now examine annual changes.
+
+```{r}
+annual_summary <- dengue %>%
+  group_by(year) %>%
+  summarise(
+    Total_Cases = sum(cases),
+    .groups = "drop"
+  )
+
+annual_summary
+```
+
+
+
+Annual trend graph
+
+```{r}
+ggplot(annual_summary,
+       aes(x = factor(year), y = Total_Cases)) +
+  geom_col(fill = "steelblue") +
+  labs(
+    title = "Annual Dengue Cases (2010–2020)",
+    x = "Year",
+    y = "Total Dengue Cases"
+  ) +
+  theme_minimal()
+```
+
+
+
+
+Calculate annual percentage change
+
+Why? This helps quantify increases and decreases in dengue cases between consecutive years.
+
+
+```{r}
+annual_summary <- annual_summary %>%
+  arrange(year) %>%
+  mutate(
+    Percentage_Change =
+      (Total_Cases - lag(Total_Cases)) /
+      lag(Total_Cases) * 100
+  )
+
+annual_summary
+```
+
+
+
+
+
+Step 13 – Identify extreme observations
+
+Your maximum observation is 9,039 cases. We need to investigate such extreme observations.
+
+```{r}
+# Top 10 highest monthly observations
+dengue %>%
+  arrange(desc(cases)) %>%
+  select(date, district, cases) %>%
+  head(10)
+```
+
+
+District-wise boxplots
+
+  Boxplots help identify differences in variability, medians and unusually high observations across reporting areas.
+
+
+Important: Do not remove extreme observations automatically. They may represent actual dengue outbreaks, which are important to our research.
+
+
+```{r}
+ggplot(dengue,
+       aes(x = reorder(district, cases, median),
+           y = cases)) +
+  geom_boxplot(fill = "lightblue") +
+  coord_flip() +
+  labs(
+    title = "Distribution of Dengue Cases by Area",
+    x = "Reporting Area",
+    y = "Monthly Dengue Cases"
+  ) +
+  theme_minimal()
+```
+
+
+
+Step 14 – District-wise seasonal analysis
+
+
+Your existing seasonal graph combines all 26 reporting areas. But each area may have a different seasonal pattern.
+
+
+```{r}
+district_seasonality <- dengue %>%
+  group_by(district, month) %>%
+  summarise(
+    Average_Cases = mean(cases),
+    .groups = "drop"
+  )
+
+district_seasonality
+```
+
+
+
+Plot district-wise seasonality
+
+```{r}
+p_season <- ggplot(
+  district_seasonality,
+  aes(x = month,
+      y = Average_Cases,
+      group = 1)
+) +
+  geom_line(color = "steelblue") +
+  geom_point() +
+  facet_wrap(
+    ~ district,
+    scales = "free_y",
+    ncol = 4
+  ) +
+  labs(
+    title = "Average Seasonal Patterns by Area",
+    x = "Month",
+    y = "Average Dengue Cases"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 90,
+      hjust = 1
+    )
+  )
+
+p_season
+```
+
+
+
+
+Identify the peak month of each district
+
+Research importance: We can investigate whether all reporting areas experience their highest average dengue counts in July or whether peak months differ geographically.
+
+
+
+```{r}
+peak_months <- district_seasonality %>%
+  group_by(district) %>%
+  slice_max(
+    Average_Cases,
+    n = 1,
+    with_ties = TRUE
+  ) %>%
+  ungroup()
+
+print(peak_months, n = 26)
+```
+
+Step 15 – District-wise autocorrelation analysis
+
+
+```{r}
+colombo_data <- dengue %>%
+  filter(district == "Colombo") %>%
+  arrange(date)
+
+colombo_ts <- ts(
+  colombo_data$cases,
+  start = c(2010, 1),
+  frequency = 12
+)
+
+colombo_ts
+```
+
+Plot ACF and PACF
+
+
+Notice that I used as.numeric() here. In your previous ACF graph, the x-axis was displayed in years because frequency = 12. This code displays the lags directly in months, making interpretation easier.
+Lag	Meaning
+Lag 1	Previous month
+Lag 2	Two months earlier
+Lag 6	Six months earlier
+Lag 12	Same month in the previous year
+Lag 24	Same month two years earlier
+
+
+
+
+
+```{r}
+par(mfrow = c(1, 2))
+
+acf(
+  as.numeric(colombo_ts),
+  lag.max = 36,
+  main = "ACF - Colombo"
+)
+
+pacf(
+  as.numeric(colombo_ts),
+  lag.max = 36,
+  main = "PACF - Colombo"
+)
+
+par(mfrow = c(1, 1))
+```
+
+
+
+Calculate autocorrelation for all 26 areas
+
+```{r}
+acf_summary <- dengue %>%
+  arrange(district, date) %>%
+  group_by(district) %>%
+  summarise(
+    ACF_Lag1 = as.numeric(
+      acf(cases, lag.max = 12,
+          plot = FALSE)$acf[2]
+    ),
+
+    ACF_Lag2 = as.numeric(
+      acf(cases, lag.max = 12,
+          plot = FALSE)$acf[3]
+    ),
+
+    ACF_Lag12 = as.numeric(
+      acf(cases, lag.max = 12,
+          plot = FALSE)$acf[13]
+    ),
+
+    .groups = "drop"
+  )
+
+print(acf_summary, n = 26)
+```
+
+
+Visualise lag-1 autocorrelation
+
+
+
+
+
+
+```{r}
+ggplot(acf_summary,
+       aes(x = reorder(district, ACF_Lag1),
+           y = ACF_Lag1)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Lag-1 Autocorrelation by Area",
+    x = "Reporting Area",
+    y = "Autocorrelation"
+  ) +
+  theme_minimal()
+```
+
+
+
+
+Step 16 – Investigate stationarity
+
+
+Stationarity is another important time series characteristic.
+
+A weakly stationary time series has a constant mean and variance over time, with autocovariance depending on the lag rather than the particular time.
+
+
+
+
+# Install once
+install.packages("tseries")
+```{r}
+
+
+library(tseries)
+
+adf.test(colombo_ts)
+```
+
+Hypotheses:
+
+H_0:{The series has a unit root}
+
+
+
+H_1:{The series is stationary}
+
+
+At the 5% significance level:
+p-value	Decision
+p-value ≤ 0.05	Reject \(H_0\)
+p-value > 0.05	Fail to reject \(H_0\)
+
+
+mportant: The ADF test is only a supplementary diagnostic here. It does not establish every stationarity condition of a count time series model. Outbreaks, seasonal patterns and structural changes can also affect the results.
+
+Do not automatically difference the original count data. Differencing can produce negative values, which are unsuitable as responses in standard Poisson and Negative Binomial count models.
+
+
+
+Apply the ADF test to all reporting areas
+
+
+
+
+```{r}
+stationarity_summary <- dengue %>%
+  arrange(district, date) %>%
+  group_by(district) %>%
+  summarise(
+    ADF_p_value = adf.test(cases)$p.value,
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Decision = if_else(
+      ADF_p_value <= 0.05,
+      "Reject unit root",
+      "Fail to reject unit root"
+    )
+  )
+
+print(stationarity_summary, n = 26)
+```
+
+
+
+
+Step 17 – Create a final EDA summary table
+Combine all important results into one table.
+
+```{r}
+final_eda_summary <- dengue %>%
+  group_by(district) %>%
+  summarise(
+    Observations = n(),
+    Total_Cases = sum(cases),
+    Mean = mean(cases),
+    Median = median(cases),
+    Variance = var(cases),
+    SD = sd(cases),
+    Minimum = min(cases),
+    Maximum = max(cases),
+    Zero_Counts = sum(cases == 0),
+    Dispersion_Ratio = var(cases) / mean(cases),
+    .groups = "drop"
+  ) %>%
+  left_join(acf_summary, by = "district") %>%
+  left_join(stationarity_summary,
+            by = "district") %>%
+  arrange(desc(Total_Cases))
+
+View(final_eda_summary)
+```
+
+
+
+Step 19 – Export your cleaned data and results
+```{r}
+# Save cleaned dataset
+write_csv(
+  dengue,
+  "Cleaned_Dengue_Data.csv"
+)
+
+# Save final EDA summary
+write_csv(
+  final_eda_summary,
+  "Final_EDA_Summary.csv"
+)
+
+# Save annual summary
+write_csv(
+  annual_summary,
+  "Annual_Dengue_Summary.csv"
+)
+
+# Save seasonal summary
+write_csv(
+  district_seasonality,
+  "District_Seasonality.csv"
+)
+```
+
+
+
+```{r}
+ggsave(
+  "District_Seasonality.png",
+  plot = p_season,
+  width = 14,
+  height = 16,
+  dpi = 300
+)
+```
+
