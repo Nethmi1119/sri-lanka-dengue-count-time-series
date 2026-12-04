@@ -1,0 +1,831 @@
+
+---
+title: "Reporting Area Selection for Dengue Count Time Series Modelling"
+output:
+  word_document: default
+  html_document: default
+---
+
+```{r}
+dengue <- readr::read_csv("Cleaned_Dengue_Data.csv", show_col_types = FALSE)
+```
+
+```{r}
+library(tidyverse)
+library(lubridate)
+```
+
+
+
+Import the cleaned dataset
+```{r}
+# Import cleaned dengue dataset
+
+dengue <- read_csv(
+  "Cleaned_Dengue_Data.csv",
+  show_col_types = FALSE
+)
+
+# Ensure correct data types and chronological order
+
+dengue <- dengue %>%
+  mutate(
+    date = as.Date(date),
+    district = as.character(district),
+    year = year(date),
+    month = month(date, label = TRUE, abbr = TRUE)
+  ) %>%
+  arrange(district, date)
+
+# Inspect the dataset
+
+head(dengue)
+
+str(dengue)
+
+dim(dengue)
+```
+
+
+Verify the imported dataset
+
+```{r}
+# Number of reporting areas
+
+n_distinct(dengue$district)
+
+# Date range
+
+range(dengue$date)
+
+# Missing values
+
+colSums(is.na(dengue))
+
+# Observations per area
+
+dengue %>%
+  count(district) %>%
+  print(n = 26)
+```
+
+Training and testing data split
+3.1 Why split before selecting areas?
+Reporting areas should be selected using training-period characteristics rather than future testing observations. This reduces the risk of data leakage during model development.
+
+
+
+```{r}
+# Create training dataset
+
+train_data <- dengue %>%
+  filter(date < as.Date("2019-01-01"))
+
+# Create testing dataset
+
+test_data <- dengue %>%
+  filter(date >= as.Date("2019-01-01"))
+
+# Check dataset dimensions
+
+dim(train_data)
+
+dim(test_data)
+```
+
+Verify the split
+```{r}
+# Training period
+
+range(train_data$date)
+
+# Testing period
+
+range(test_data$date)
+
+# Training observations per area
+
+train_data %>%
+  count(district) %>%
+  print(n = 26)
+
+# Testing observations per area
+
+test_data %>%
+  count(district) %>%
+  print(n = 26)
+```
+
+
+alculate statistical characteristics for area selection
+
+4.1 Selection criteria
+Criterion	         Why it is important
+
+Mean	                  Identify different count levels
+Variance	              Measure variability
+Dispersion ratio	      Investigate marginal overdispersion
+Zero percentage	        Identify the importance of zero observations
+Lag-1 ACF	              Identify short-term temporal dependence
+Lag-12 ACF	            Investigate possible annual dependence
+Seasonal peak month	    Identify different seasonal patterns
+
+
+```{r}
+training_summary <- train_data %>%
+  arrange(district, date) %>%
+  group_by(district) %>%
+  summarise(
+
+    Observations = n(),
+
+    Total_Cases = sum(cases),
+
+    Mean = mean(cases),
+
+    Median = median(cases),
+
+    Variance = var(cases),
+
+    SD = sd(cases),
+
+    Minimum = min(cases),
+
+    Maximum = max(cases),
+
+    Zero_Counts = sum(cases == 0),
+
+    Zero_Percentage = mean(cases == 0) * 100,
+
+    Dispersion_Ratio = var(cases) / mean(cases),
+
+    ACF_Lag1 = as.numeric(
+      acf(cases, lag.max = 12,
+          plot = FALSE)$acf[2]
+    ),
+
+    ACF_Lag12 = as.numeric(
+      acf(cases, lag.max = 12,
+          plot = FALSE)$acf[13]
+    ),
+
+    .groups = "drop"
+  )
+
+print(training_summary, n = 26, width = Inf)
+```
+
+
+Classify reporting areas into count groups
+5.1 Why do we need count groups?
+If we select only areas with high dengue counts, we cannot investigate how the models perform for low-count series.
+
+```{r}
+training_summary <- training_summary %>%
+  arrange(Mean, district) %>%
+  mutate(
+
+    Group_Number = ntile(Mean, 3),
+
+    Count_Group = case_when(
+      Group_Number == 1 ~ "Low",
+      Group_Number == 2 ~ "Medium",
+      Group_Number == 3 ~ "High"
+    ),
+
+    Count_Group = factor(
+      Count_Group,
+      levels = c("Low", "Medium", "High")
+    )
+  )
+
+training_summary %>%
+  select(district, Mean, Count_Group) %>%
+  print(n = 26)
+```
+
+Check the number of areas in each group
+```{r}
+training_summary %>%
+  count(Count_Group)
+```
+
+Identify the mean range of each group
+
+This gives a reproducible statistical classification instead of subjectively deciding what constitutes a high or low count.
+
+
+
+
+```{r}
+group_summary <- training_summary %>%
+  group_by(Count_Group) %>%
+  summarise(
+    Number_of_Areas = n(),
+    Minimum_Mean = min(Mean),
+    Maximum_Mean = max(Mean),
+    Average_Mean = mean(Mean),
+    .groups = "drop"
+  )
+
+group_summary
+```
+
+
+
+
+
+Step 6 – Visualise the count groups
+
+What should you observe?
+- Which areas belong to the high-count group?
+- Which areas belong to the medium-count group?
+- Which areas belong to the low-count group?
+- Are there substantial differences in mean monthly cases?
+
+```{r}
+p_count_groups <- ggplot(
+  training_summary,
+  aes(
+    x = reorder(district, Mean),
+    y = Mean,
+    fill = Count_Group
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(
+    values = c(
+      "Low" = "orange",
+      "Medium" = "seagreen",
+      "High" = "steelblue"
+    )
+  ) +
+  labs(
+    title = "Classification of Dengue Reporting Areas",
+    subtitle = "Based on Training Data (2010-2018)",
+    x = "Reporting Area",
+    y = "Mean Monthly Dengue Cases",
+    fill = "Count Group"
+  ) +
+  theme_minimal()
+
+p_count_groups
+```
+
+
+Step 7 – Compare dispersion across reporting areas
+```{r}
+p_dispersion <- ggplot(
+  training_summary,
+  aes(
+    x = reorder(district, Dispersion_Ratio),
+    y = Dispersion_Ratio,
+    fill = Count_Group
+  )
+) +
+  geom_col() +
+  geom_hline(
+    yintercept = 1,
+    linetype = "dashed",
+    colour = "red"
+  ) +
+  coord_flip() +
+  labs(
+    title = "Dispersion Ratio by Reporting Area",
+    subtitle = "Training Period: 2010-2018",
+    x = "Reporting Area",
+    y = "Variance-to-Mean Ratio",
+    fill = "Count Group"
+  ) +
+  theme_minimal()
+
+p_dispersion
+```
+
+
+
+Identify areas with different dispersion levels
+
+English: Selecting areas with different dispersion levels allows us to investigate whether Negative Binomial models provide improvements over Poisson models under different count characteristics.
+
+
+
+
+
+
+```{r}
+training_summary %>%
+  select(
+    district,
+    Count_Group,
+    Mean,
+    Variance,
+    Dispersion_Ratio
+  ) %>%
+  arrange(desc(Dispersion_Ratio)) %>%
+  print(n = 26)
+```
+
+Step 8 – Compare temporal dependence
+8.1 Lag-1 autocorrelation comparison
+
+```{r}
+p_acf1 <- ggplot(
+  training_summary,
+  aes(
+    x = reorder(district, ACF_Lag1),
+    y = ACF_Lag1,
+    fill = Count_Group
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Lag-1 Autocorrelation by Reporting Area",
+    subtitle = "Training Period: 2010-2018",
+    x = "Reporting Area",
+    y = "Lag-1 Autocorrelation",
+    fill = "Count Group"
+  ) +
+  theme_minimal()
+
+p_acf1
+```
+
+8.2 Lag-12 autocorrelation comparison
+
+Why do we need these graphs?
+English: Different areas may exhibit different levels of short-term and annual temporal dependence. These differences motivate comparing non-seasonal and seasonal count time series models.
+
+
+
+
+
+```{r}
+p_acf12 <- ggplot(
+  training_summary,
+  aes(
+    x = reorder(district, ACF_Lag12),
+    y = ACF_Lag12,
+    fill = Count_Group
+  )
+) +
+  geom_col() +
+  coord_flip() +
+  labs(
+    title = "Lag-12 Autocorrelation by Reporting Area",
+    subtitle = "Training Period: 2010-2018",
+    x = "Reporting Area",
+    y = "Lag-12 Autocorrelation",
+    fill = "Count Group"
+  ) +
+  theme_minimal()
+
+p_acf12
+```
+
+
+Step 9 – Identify seasonal characteristics
+9.1 Calculate average cases for each calendar month
+
+```{r}
+training_seasonality <- train_data %>%
+  group_by(district, month) %>%
+  summarise(
+    Average_Cases = mean(cases),
+    .groups = "drop"
+  )
+
+print(training_seasonality)
+```
+
+Identify the peak month
+
+```{r}
+training_peak_months <- training_seasonality %>%
+  group_by(district) %>%
+  slice_max(
+    order_by = Average_Cases,
+    n = 1,
+    with_ties = FALSE
+  ) %>%
+  ungroup() %>%
+  rename(
+    Peak_Month = month,
+    Peak_Average = Average_Cases
+  )
+
+print(training_peak_months, n = 26)
+```
+
+
+Identify the lowest-count month
+
+```{r}
+training_low_months <- training_seasonality %>%
+  group_by(district) %>%
+  slice_min(
+    order_by = Average_Cases,
+    n = 1,
+    with_ties = FALSE
+  ) %>%
+  ungroup() %>%
+  rename(
+    Lowest_Month = month,
+    Lowest_Average = Average_Cases
+  )
+
+print(training_low_months, n = 26)
+```
+
+9.4 Calculate relative seasonal variation
+
+A larger relative seasonal range indicates greater variation among calendar-month averages relative to the overall mean.
+
+
+
+
+```{r}
+seasonal_summary <- training_seasonality %>%
+  group_by(district) %>%
+  summarise(
+    Seasonal_Range = 
+      max(Average_Cases) - min(Average_Cases),
+
+    Relative_Seasonal_Range =
+      Seasonal_Range / mean(Average_Cases),
+
+    .groups = "drop"
+  )
+
+print(seasonal_summary, n = 26)
+```
+
+
+Step 10 – Create the final area selection table
+
+
+```{r}
+area_selection_table <- training_summary %>%
+
+  left_join(
+    training_peak_months %>%
+      select(district, Peak_Month, Peak_Average),
+    by = "district"
+  ) %>%
+
+  left_join(
+    training_low_months %>%
+      select(district, Lowest_Month, Lowest_Average),
+    by = "district"
+  ) %>%
+
+  left_join(
+    seasonal_summary,
+    by = "district"
+  ) %>%
+
+  select(
+    district,
+    Count_Group,
+    Mean,
+    Variance,
+    Dispersion_Ratio,
+    Zero_Counts,
+    Zero_Percentage,
+    ACF_Lag1,
+    ACF_Lag12,
+    Peak_Month,
+    Lowest_Month,
+    Relative_Seasonal_Range
+  ) %>%
+
+  arrange(Count_Group, desc(Mean))
+
+print(
+  area_selection_table,
+  n = 26,
+  width = Inf
+)
+```
+
+
+Step 11 – Compare areas within each group
+
+
+```{r}
+high_count_areas <- area_selection_table %>%
+  filter(Count_Group == "High") %>%
+  arrange(desc(Mean))
+
+print(high_count_areas, width = Inf)
+```
+
+Medium-count areas
+
+```{r}
+medium_count_areas <- area_selection_table %>%
+  filter(Count_Group == "Medium") %>%
+  arrange(desc(Mean))
+
+print(medium_count_areas, width = Inf)
+```
+
+Low-count areas
+
+```{r}
+low_count_areas <- area_selection_table %>%
+  filter(Count_Group == "Low") %>%
+  arrange(desc(Mean))
+
+print(low_count_areas, width = Inf)
+```
+
+
+
+Step 12 – Export area selection results.
+
+
+
+```{r}
+# Export area selection statistics
+
+write_csv(
+  area_selection_table,
+  "Area_Selection_Summary.csv"
+)
+
+# Export count group summary
+
+write_csv(
+  group_summary,
+  "Count_Group_Summary.csv"
+)
+
+# Export training data
+
+write_csv(
+  train_data,
+  "Training_Dengue_Data.csv"
+)
+
+# Export testing data
+
+write_csv(
+  test_data,
+  "Testing_Dengue_Data.csv"
+)
+```
+
+
+
+Save important graphs
+
+```{r}
+ggsave(
+  "Area_Count_Groups.png",
+  plot = p_count_groups,
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+
+ggsave(
+  "Area_Dispersion_Comparison.png",
+  plot = p_dispersion,
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+
+ggsave(
+  "Area_ACF_Lag1.png",
+  plot = p_acf1,
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+
+ggsave(
+  "Area_ACF_Lag12.png",
+  plot = p_acf12,
+  width = 10,
+  height = 8,
+  dpi = 300
+)
+```
+
+
+
+
+
+Step 13 – Final selection of reporting areas
+
+```{r}
+# Select three reporting areas
+
+selected_areas <- c(
+  "Colombo",
+  "Trincomalee",
+  "Mullaitivu"
+)
+
+# Extract statistical characteristics
+
+selected_area_summary <- area_selection_table %>%
+  filter(district %in% selected_areas) %>%
+  arrange(desc(Mean))
+
+print(selected_area_summary, width = Inf)
+```
+
+
+
+Step 14 – Create the selected dataset
+
+```{r}
+# Extract observations for selected areas
+
+selected_data <- dengue %>%
+  filter(district %in% selected_areas) %>%
+  arrange(district, date)
+
+head(selected_data)
+
+dim(selected_data)
+
+selected_data %>%
+  count(district)
+```
+
+
+
+
+Step 15 – Create selected training and testing datasets
+```{r}
+# Selected training data
+
+selected_train <- train_data %>%
+  filter(district %in% selected_areas) %>%
+  arrange(district, date)
+
+# Selected testing data
+
+selected_test <- test_data %>%
+  filter(district %in% selected_areas) %>%
+  arrange(district, date)
+
+# Check dimensions
+
+dim(selected_train)
+
+dim(selected_test)
+
+# Verify observations per area
+
+selected_train %>%
+  count(district)
+
+selected_test %>%
+  count(district)
+```
+
+
+
+Step 16 – Visualise selected time series
+මෙහිදී training data පමණක් plot කරමු.
+
+```{r}
+p_selected_series <- ggplot(
+  selected_train,
+  aes(x = date, y = cases)
+) +
+  geom_line(colour = "steelblue") +
+  facet_wrap(
+    ~ district,
+    scales = "free_y",
+    ncol = 1
+  ) +
+  labs(
+    title = "Monthly Dengue Cases in Selected Reporting Areas",
+    subtitle = "Training Period: 2010-2018",
+    x = "Year",
+    y = "Number of Dengue Cases"
+  ) +
+  theme_minimal()
+
+p_selected_series
+```
+
+
+
+Step 17 – Compare seasonal patterns
+
+```{r}
+selected_seasonality <- training_seasonality %>%
+  filter(district %in% selected_areas)
+
+p_selected_seasonality <- ggplot(
+  selected_seasonality,
+  aes(
+    x = month,
+    y = Average_Cases,
+    group = district
+  )
+) +
+  geom_line(colour = "steelblue") +
+  geom_point(colour = "steelblue") +
+  facet_wrap(
+    ~ district,
+    scales = "free_y",
+    ncol = 1
+  ) +
+  labs(
+    title = "Seasonal Patterns of Selected Reporting Areas",
+    subtitle = "Average Monthly Cases: 2010-2018",
+    x = "Month",
+    y = "Average Dengue Cases"
+  ) +
+  theme_minimal()
+
+p_selected_seasonality
+```
+
+Step 18 – Plot ACF for selected areas
+
+```{r}
+# Create ACF plots using training data only
+
+par(mfrow = c(3, 1))
+
+for (area in selected_areas) {
+
+  area_cases <- selected_train %>%
+    filter(district == area) %>%
+    arrange(date) %>%
+    pull(cases)
+
+  acf(
+    area_cases,
+    lag.max = 36,
+    main = paste("ACF -", area),
+    xlab = "Lag (Months)"
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+Step 19 – Export final datasets
+
+```{r}
+# Export selected full dataset
+
+write_csv(
+  selected_data,
+  "Selected_Dengue_Data.csv"
+)
+
+# Export selected training dataset
+
+write_csv(
+  selected_train,
+  "Selected_Training_Data.csv"
+)
+
+# Export selected testing dataset
+
+write_csv(
+  selected_test,
+  "Selected_Testing_Data.csv"
+)
+
+# Export selected area summary
+
+write_csv(
+  selected_area_summary,
+  "Selected_Area_Summary.csv"
+)
+```
+
+
+Save graphs
+```{r}
+ggsave(
+  "Selected_Area_Time_Series.png",
+  plot = p_selected_series,
+  width = 10,
+  height = 9,
+  dpi = 300
+)
+
+ggsave(
+  "Selected_Area_Seasonality.png",
+  plot = p_selected_seasonality,
+  width = 10,
+  height = 9,
+  dpi = 300
+)
+```
+
