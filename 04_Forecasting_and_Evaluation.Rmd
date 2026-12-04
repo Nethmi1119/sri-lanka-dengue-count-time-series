@@ -1,0 +1,361 @@
+---
+title: "Final Forecasting and Evaluation of Count Time Series Models"
+output: word_document
+---
+```{r}
+library(tscount)
+
+# Load previously fitted models
+
+final_nb_models <- readRDS(
+  "Final_NB_Models.rds"
+)
+
+# Check saved model names
+
+names(final_nb_models)
+```
+
+```{r}
+# Import datasets
+
+train_data <- read.csv(
+  "Selected_Training_Data.csv"
+)
+
+test_data <- read.csv(
+  "Selected_Testing_Data.csv"
+)
+
+# Convert dates
+
+train_data$date <- as.Date(train_data$date)
+test_data$date <- as.Date(test_data$date)
+
+# Arrange observations chronologically
+
+train_data <- train_data[
+  order(train_data$district, train_data$date), ]
+
+test_data <- test_data[
+  order(test_data$district, test_data$date), ]
+
+# Define selected reporting areas
+
+areas <- c(
+  "Colombo",
+  "Trincomalee",
+  "Mullaitivu"
+)
+
+# Verify datasets
+
+dim(train_data)
+dim(test_data)
+
+range(train_data$date)
+range(test_data$date)
+```
+
+
+```{r}
+# Set seed for reproducibility
+
+set.seed(123)
+
+# Create an empty forecast table
+
+final_forecasts <- data.frame()
+
+for (area in areas) {
+
+  # Extract testing observations
+
+  test <- subset(
+    test_data,
+    district == area
+  )
+
+  # Generate forecasts
+
+  pred <- predict(
+    final_nb_models[[area]],
+    n.ahead = nrow(test),
+    level = 0.95,
+    method = "bootstrap",
+    B = 5000
+  )
+
+  # Store forecast results
+
+  results <- data.frame(
+    district = area,
+    date = test$date,
+    Actual = test$cases,
+    Forecast = as.numeric(pred$pred),
+    Lower_95 = as.numeric(pred$interval[, 1]),
+    Upper_95 = as.numeric(pred$interval[, 2])
+  )
+
+  final_forecasts <- rbind(
+    final_forecasts,
+    results
+  )
+}
+
+# Display forecast results
+
+print(
+  final_forecasts,
+  row.names = FALSE
+)
+```
+
+
+
+```{r}
+# Check dimensions
+
+dim(final_forecasts)
+
+# Check forecasts per area
+
+table(final_forecasts$district)
+
+# Check missing values
+
+colSums(is.na(final_forecasts))
+
+# Check forecast period
+
+range(final_forecasts$date)
+
+# Check non-negative predictions
+
+all(final_forecasts$Forecast >= 0)
+
+# Check prediction intervals
+
+all(
+  final_forecasts$Lower_95 <=
+  final_forecasts$Upper_95
+)
+```
+```{r}
+par(
+  mfrow = c(3, 1),
+  mar = c(4, 4, 3, 1)
+)
+
+for (area in areas) {
+
+  d <- subset(
+    final_forecasts,
+    district == area
+  )
+
+  # Create empty plot
+
+  plot(
+    d$date,
+    d$Actual,
+    type = "n",
+    ylim = range(
+      d$Actual,
+      d$Forecast,
+      d$Lower_95,
+      d$Upper_95
+    ),
+    main = paste(
+      "Final NB INGARCH Forecast -",
+      area
+    ),
+    xlab = "Month",
+    ylab = "Dengue Cases"
+  )
+
+  # Add prediction interval
+
+  polygon(
+    c(d$date, rev(d$date)),
+    c(d$Lower_95, rev(d$Upper_95)),
+    col = adjustcolor(
+      "skyblue",
+      alpha.f = 0.4
+    ),
+    border = NA
+  )
+
+  # Add actual observations
+
+  lines(
+    d$date,
+    d$Actual,
+    col = "black",
+    lwd = 2
+  )
+
+  # Add forecasts
+
+  lines(
+    d$date,
+    d$Forecast,
+    col = "blue",
+    lwd = 2,
+    lty = 2
+  )
+
+  # Add legend
+
+  legend(
+    "topright",
+    legend = c(
+      "Actual",
+      "Forecast",
+      "95% Prediction Interval"
+    ),
+    col = c("black", "blue", "skyblue"),
+    lty = c(1, 2, 1),
+    lwd = c(2, 2, 6),
+    cex = 0.7,
+    bty = "n"
+  )
+}
+
+par(mfrow = c(1, 1))
+```
+
+```{r}
+write.csv(
+  final_forecasts,
+  "Final_Forecasts_2019_2020.csv",
+  row.names = FALSE
+)
+```
+
+
+
+
+
+```{r}
+# Calculate final forecasting accuracy
+
+final_accuracy <- data.frame()
+
+for (area in areas) {
+
+  d <- subset(final_forecasts, district == area)
+
+  # Calculate forecast errors
+  errors <- d$Actual - d$Forecast
+
+  results <- data.frame(
+    district = area,
+    Model = "NB INGARCH(1,1)",
+    MAE = mean(abs(errors)),
+    RMSE = sqrt(mean(errors^2))
+  )
+
+  final_accuracy <- rbind(final_accuracy, results)
+}
+
+print(final_accuracy, row.names = FALSE)
+```
+
+
+```{r}
+# Evaluate baseline forecasting methods
+
+final_baseline_accuracy <- data.frame()
+
+for (area in areas) {
+
+  train <- subset(train_data, district == area)
+  test <- subset(test_data, district == area)
+
+  h <- nrow(test)
+
+  # Generate fixed-origin baseline forecasts
+  naive <- rep(tail(train$cases, 1), h)
+
+  seasonal_naive <- rep(
+    tail(train$cases, 12),
+    length.out = h
+  )
+
+  # Calculate forecasting accuracy
+  results <- data.frame(
+    district = area,
+    Model = c("Naive", "Seasonal Naive"),
+
+    MAE = c(
+      mean(abs(test$cases - naive)),
+      mean(abs(test$cases - seasonal_naive))
+    ),
+
+    RMSE = c(
+      sqrt(mean((test$cases - naive)^2)),
+      sqrt(mean((test$cases - seasonal_naive)^2))
+    )
+  )
+
+  final_baseline_accuracy <- rbind(
+    final_baseline_accuracy, results
+  )
+}
+
+# Combine model and baseline results
+
+final_test_comparison <- rbind(
+  final_accuracy,
+  final_baseline_accuracy
+)
+
+# Arrange results by area and RMSE
+
+final_test_comparison <- final_test_comparison[
+  order(final_test_comparison$district,
+        final_test_comparison$RMSE), ]
+
+print(final_test_comparison, row.names = FALSE)
+```
+
+```{r}
+# Check whether actual counts fall within intervals
+
+final_forecasts$Covered <- with(
+  final_forecasts,
+  Actual >= Lower_95 & Actual <= Upper_95
+)
+
+# Calculate coverage percentage by area
+
+interval_coverage <- aggregate(
+  Covered ~ district,
+  data = final_forecasts,
+  FUN = function(x) mean(x) * 100
+)
+
+names(interval_coverage)[2] <- "Coverage_Percentage"
+
+print(interval_coverage, row.names = FALSE)
+```
+
+```{r}
+# Save final comparison table
+
+write.csv(
+  final_test_comparison,
+  "Final_Test_Comparison.csv",
+  row.names = FALSE
+)
+
+# Save prediction interval coverage
+
+write.csv(
+  interval_coverage,
+  "Final_Interval_Coverage.csv",
+  row.names = FALSE
+)
+```
+
